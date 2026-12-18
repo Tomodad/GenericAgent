@@ -25,6 +25,21 @@ class RemoteHubTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await names(), [])
         self.assertEqual(d.get.await_count, 5)  # empty hub list skips remote inventory
 
+    async def test_empty_online_hub_can_create_a_session(self):
+        d = RemoteDirectory('.')
+        d.get = AsyncMock(side_effect=[['A', 'B', d.me], {'rows': [], 'psig':'p'}, ['A', 'B'], ['A', 'B'], ['B']])
+        directory = json.loads((await d.directory(None)).text)
+        self.assertEqual((directory['hubs'], directory['rows']), (['A','B'], []))
+        req = SimpleNamespace(content_type='application/json', json=AsyncMock(return_value={'hub':'A'}))
+        d._request = AsyncMock(return_value={'ok':1})
+        self.assertEqual(json.loads((await d.create_session(req)).text), {'ok':True})
+        d._request.assert_awaited_once_with('POST','sessions',json={'hub':'A'})
+        d._request.return_value = {'error':'no hub online'}
+        self.assertEqual((await d.create_session(req)).status, 502)
+        req.json.return_value = {'hub': d.me}
+        with self.assertRaises(web.HTTPBadRequest): await d.create_session(req)
+        self.assertEqual(d._request.await_count, 2)
+
     async def test_history_never_uses_local_or_missing_peer(self):
         d = RemoteDirectory('.')
         d.names = {'d.0@A'}
